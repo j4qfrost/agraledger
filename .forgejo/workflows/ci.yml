@@ -1,0 +1,55 @@
+# Forgejo Actions CI for agraledger — Elixir/Phoenix app.
+
+name: ci
+on:
+  pull_request: {}
+  workflow_dispatch: {}
+  push:
+    branches:
+    - main
+    - master
+
+defaults:
+  run:
+    shell: sh
+
+jobs:
+  check:
+    runs-on: docker
+    container:
+      image: elixir:1.17
+    services:
+      database:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: agraledger_test
+    steps:
+      - name: checkout
+        # Fleet checkout (CI-MIGRATION-RUNBOOK.md): job images may lack git/node.
+        uses: docker://alpine/git:2.54.1
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+        with:
+          entrypoint: /bin/sh
+          args: -ec "u=${FORGE_CLONE_BASE:-https://git.legionofweird.dev}; u=${u%%://*}://ci:$TOKEN@${u#*://}/$REPO.git; git init -q; git fetch -q --depth=1 $u $SHA || git fetch -q --depth=1 $u $REF; git checkout -qf FETCH_HEAD"
+      # Point the test Repo at the `database` service container.
+      # config/test.exs reads PGHOST/PGUSER/PGPASSWORD/PGPORT.
+      # The `test` alias runs ecto.create + ecto.migrate first. No `|| true`:
+      # a failing suite must fail the pipeline.
+      - name: check
+        env:
+          MIX_ENV: test
+          PGHOST: database
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get
+          mix compile --warnings-as-errors
+          mix test
